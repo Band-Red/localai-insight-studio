@@ -1,0 +1,118 @@
+name: Security Vulnerabilities & Pull Requests Email Report
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+  schedule:
+    - cron: '0 8 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+  security-events: read
+
+jobs:
+  security-vulnerabilities-report:
+    name: Dependabot & Code Scanning Report
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Generate Security Vulnerabilities Markdown Report
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          mkdir -p reports
+          REPORT_FILE="reports/security-vulnerabilities-report.md"
+          echo "# 🔐 Security Vulnerabilities Report - $REPO" > "$REPORT_FILE"
+          echo "" >> "$REPORT_FILE"
+          echo "**Generated at:** $(date -u '+%Y-%m-%d %H:%M:%S UTC')" >> "$REPORT_FILE"
+          echo "" >> "$REPORT_FILE"
+
+          echo "## 1. Dependabot Alerts (Open)" >> "$REPORT_FILE"
+          DEPENDABOT_JSON=$(gh api "/repos/$REPO/dependabot/alerts?state=open&per_page=100" 2>/dev/null || echo "[]")
+          if [ "$DEPENDABOT_JSON" = "[]" ] || [ -z "$DEPENDABOT_JSON" ]; then
+            echo "No open Dependabot alerts found (or insufficient permissions)." >> "$REPORT_FILE"
+          else
+            echo "| # | Severity | Package | Manifest | Summary | URL |" >> "$REPORT_FILE"
+            echo "|---|----------|---------|----------|---------|-----|" >> "$REPORT_FILE"
+            echo "$DEPENDABOT_JSON" | jq -r '.[] | "| #\(.number) | \(.security_advisory.severity) | \(.dependency.package.name) | \(.dependency.manifest_path) | \(.security_advisory.summary | gsub("\\|"; "-")) | [View](\(.html_url)) |"' >> "$REPORT_FILE"
+          fi
+
+          echo "" >> "$REPORT_FILE"
+          echo "## 2. Code Scanning Alerts (Open)" >> "$REPORT_FILE"
+          CODEQL_JSON=$(gh api "/repos/$REPO/code-scanning/alerts?state=open&per_page=100" 2>/dev/null || echo "[]")
+          if [ "$CODEQL_JSON" = "[]" ] || [ -z "$CODEQL_JSON" ]; then
+            echo "No open Code Scanning alerts found." >> "$REPORT_FILE"
+          else
+            echo "| # | Severity | Rule | File | Description | URL |" >> "$REPORT_FILE"
+            echo "|---|----------|------|------|-------------|-----|" >> "$REPORT_FILE"
+            echo "$CODEQL_JSON" | jq -r '.[] | "| #\(.number) | \(.rule.security_severity_level // .rule.severity) | \(.rule.id) | \(.most_recent_instance.location.path):\(.most_recent_instance.location.start_line) | \(.rule.description | gsub("\\|"; "-")) | [View](\(.html_url)) |"' >> "$REPORT_FILE"
+          fi
+
+      - name: Upload Security Report Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-vulnerabilities-report
+          path: reports/security-vulnerabilities-report.md
+
+      - name: Send Security Report via Email
+        if: secrets.SMTP_SERVER != '' && secrets.REPORT_EMAIL_TO != ''
+        uses: dawidd6/action-send-mail@v3
+        with:
+          server_address: ${{ secrets.SMTP_SERVER }}
+          server_port: ${{ secrets.SMTP_PORT || '587' }}
+          username: ${{ secrets.SMTP_USERNAME }}
+          password: ${{ secrets.SMTP_PASSWORD }}
+          subject: "[Security Alert] Vulnerabilities Report - ${{ github.repository }}"
+          to: ${{ secrets.REPORT_EMAIL_TO }}
+          from: ${{ secrets.SMTP_USERNAME }}
+          body: "Please find attached the latest Dependabot & Code Scanning Vulnerabilities Report in Markdown format."
+          attachments: reports/security-vulnerabilities-report.md
+
+  pull-requests-report:
+    name: All Pull Requests Report
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Generate All Pull Requests Markdown Report
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          mkdir -p reports
+          REPORT_FILE="reports/pull-requests-report.md"
+          echo "# 🔀 All Pull Requests Report - $REPO" > "$REPORT_FILE"
+          echo "" >> "$REPORT_FILE"
+          echo "**Generated at:** $(date -u '+%Y-%m-%d %H:%M:%S UTC')" >> "$REPORT_FILE"
+          echo "" >> "$REPORT_FILE"
+          echo "| # | State | Title | Author | Branch | Created | URL |" >> "$REPORT_FILE"
+          echo "|---|-------|-------|--------|--------|---------|-----|" >> "$REPORT_FILE"
+          gh api "/repos/$REPO/pulls?state=all&per_page=100" | jq -r '.[] | "| #\(.number) | \(.state) | \(.title | gsub("\\|"; "-")) | @\(.user.login) | \(.head.ref) -> \(.base.ref) | \(.created_at) | [View](\(.html_url)) |"' >> "$REPORT_FILE"
+
+      - name: Upload Pull Requests Report Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pull-requests-report
+          path: reports/pull-requests-report.md
+
+      - name: Send Pull Requests Report via Email
+        if: secrets.SMTP_SERVER != '' && secrets.REPORT_EMAIL_TO != ''
+        uses: dawidd6/action-send-mail@v3
+        with:
+          server_address: ${{ secrets.SMTP_SERVER }}
+          server_port: ${{ secrets.SMTP_PORT || '587' }}
+          username: ${{ secrets.SMTP_USERNAME }}
+          password: ${{ secrets.SMTP_PASSWORD }}
+          subject: "[PR Report] Pull Requests Summary - ${{ github.repository }}"
+          to: ${{ secrets.REPORT_EMAIL_TO }}
+          from: ${{ secrets.SMTP_USERNAME }}
+          body: "A new Pull Request event occurred. Please find attached the full Pull Requests report in Markdown format."
+          attachments: reports/pull-requests-report.md
