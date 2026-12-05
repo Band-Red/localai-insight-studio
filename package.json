@@ -89,7 +89,7 @@
     "path-to-regexp": "^8.4.2",
     "serialize-javascript": "^7.0.4",
     "style-loader": "^3.3.3",
-    "tar": "^7.5.11",
+    "tar": "^8.0.2",
     "terser-webpack-plugin": "^5.4.0",
     "ts-loader": "^9.4.4",
     "typescript": "^5.2.2",
