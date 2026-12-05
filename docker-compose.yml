@@ -1,0 +1,18 @@
+services:
+  localai-studio-web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: localai-insight-studio
+    ports:
+      - "8080:8080"
+    env_file:
+      - .env.example
+    read_only: true
+    tmpfs:
+      - /var/cache/nginx
+      - /var/run
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
